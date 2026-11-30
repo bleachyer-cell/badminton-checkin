@@ -51,6 +51,31 @@ function openDialog(m){mode=m;const c=current();$('dialogTitle').textContent=m==
 $('finishCycle').onclick=()=>{const c=current(),end=$('end').value||today();if(!discard()||!validRange(c.start,end)||end>today()){err('cycleError','请选择有效的结束日期（不得晚于今天）。');return}if(!confirm('确定将周期结束日期设为 '+end+'？历史记录仍可查看和修正。'))return;c.end=end;persist();jumpCycle();notify('周期已结束')};$('newCycle').onclick=()=>{if(discard())openDialog('new')};$('renameCycle').onclick=()=>{if(discard())openDialog('rename')};$('closeDialog').onclick=()=>$('cycleDialog').close();$('cycleForm').onsubmit=e=>{e.preventDefault();const name=$('cycleName').value.trim(),a=$('dialogStart').value,b=$('dialogEnd').value;if(!name){err('dialogError','请输入名称');return}if(mode==='new'&&!validRange(a,b)){err('dialogError','日期无效，单周期最多3660天。');return}if(mode==='new'){if(state.cycles.some(c=>c.start&&!c.end)){err('dialogError','请先手动结束正在进行的周期。');return}const c={id:id(),name,start:a,end:b};state.cycles=state.cycles.filter(c=>c.start);state.cycles.push(c);state.active=c.id}else current().name=name;const ok=persist();$('cycleDialog').close();jumpCycle();if(ok)notify('周期已保存')};$('deleteCycle').onclick=()=>{if(state.cycles.length<=1||!discard())return;if(confirm('删除周期「'+current().name+'」？每日打卡数据会保留。')){state.cycles=state.cycles.filter(c=>c.id!==state.active);state.active=state.cycles[0].id;const ok=persist();jumpCycle();if(ok)notify('周期已删除')}};
 $('showAll').onchange=renderSummary;$('printBtn').onclick=()=>window.print();$('exportBtn').onclick=()=>{const c=current(),s=stats(),lines=[['周期名称',c.name],['开始日期',c.start,'结束日期',c.end],['日期','星期','训练小时（十进制）','训练分钟','备注'],...records($('showAll').checked).map(([d,r])=>[d,weekday(d),r?fmt(r.minutes):0,r?.minutes||0,r?.note||'']),['合计',s.count+'个训练日',fmt(s.total),s.total,'']];download('\uFEFF'+lines.map(l=>l.map(csvCell).join(',')).join('\r\n'),'text/csv;charset=utf-8',safeName(c.name)+'_'+c.start+'_'+c.end+'.csv');notify('已生成周期 CSV')};
 $('backupBtn').onclick=()=>{download(JSON.stringify(state,null,2),'application/json','羽毛球打卡备份_'+today()+'.json');notify('已生成完整备份')};$('importBtn').onclick=()=>$('importFile').click();$('importFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{const data=JSON.parse(await f.text());if(!validate(data))throw Error('备份格式不正确或日期、时长不合法');if(!discard()||!confirm('合并备份：现有同日期记录优先，新增日期与周期将导入。确定继续？'))return;const conflicts=Object.keys(data.entries).filter(k=>state.entries[k]&&JSON.stringify(state.entries[k])!==JSON.stringify(data.entries[k]));const entries={...data.entries,...state.entries};const cycles=state.cycles.filter(c=>c.start);for(const c of data.cycles){if(c.start&&!cycles.some(x=>x.id===c.id))cycles.push(c)}state={version:1,entries,cycles:cycles.length?cycles:state.cycles,active:cycles.some(c=>c.id===data.active)?data.active:(cycles[0]?.id||state.active)};if(conflicts.length)alert('保留已有记录的冲突日期：'+conflicts.join('、'));const ok=persist();jumpCycle();if(ok)notify('备份恢复成功')}catch(ex){notify('恢复失败：'+ex.message)}};
+// Import personal training history from the URL fragment, never from a server request.
+function importFromLink(){
+ const raw=new URLSearchParams(location.hash.slice(1)).get('training-import');
+ if(!raw)return;
+ try{
+   if(raw.length>100000)throw Error('导入内容太大');
+   const data=JSON.parse(raw);
+   if(!validate(data))throw Error('导入数据格式不正确');
+   const incoming=data.cycles.find(c=>c.id===data.active);
+   if(!incoming.start)throw Error('周期开始日期无效');
+   const dates=Object.keys(data.entries);
+   const conflicts=dates.filter(k=>state.entries[k]&&JSON.stringify(state.entries[k])!==JSON.stringify(data.entries[k]));
+   if(!confirm('导入训练周期：'+incoming.start+' 起，共 '+dates.length+' 条记录。已有同日期记录将保留，不会覆盖。是否继续？'))return;
+   const cycles=state.cycles.filter(c=>c.start&&!(c.name==='本月训练'&&Object.keys(state.entries).length===0));
+   let target=cycles.find(c=>c.id===incoming.id)||cycles.find(c=>c.start===incoming.start&&c.end===incoming.end);
+   if(!target){target={...incoming};cycles.push(target)}
+   state={version:1,entries:{...data.entries,...state.entries},cycles,active:target.id};
+   if(!persist())throw Error('浏览器本地存储不可用，请先下载备份');
+   history.replaceState(null,'',location.pathname+location.search);
+   jumpCycle();
+   if(conflicts.length)alert('导入完成。保留已有记录的冲突日期：'+conflicts.join('、'));
+   notify('训练记录已导入');
+ }catch(e){alert('导入失败：'+e.message)}
+}
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});if(!inCycle(selected)&&current().start){selected=current().start;view=parse(monthStart(selected))}refresh();if(!storageOK)notify('本地数据读取异常，请检查浏览器存储或恢复备份。');else persist();
+importFromLink();
 })();
 </script></body></html>
